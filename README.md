@@ -171,6 +171,18 @@ Crossref TBA
 # Usage
 
 <!--usage-start-->
+## Datasets that should not get a DOI
+
+A dataset can opt out with the `doi_opt_out` field (`"true"`, top level or in
+`extras`), for example a record of someone else's software or data, or one that
+already has its own DOI. Such a dataset gets no DOI when it is created or
+updated. A DOI that was only reserved locally (never published) is deleted on
+the next update and is not shown; a published DOI is kept.
+
+Callers that create or update datasets on behalf of the site can also pass
+`_skip_doi_create` / `_skip_doi_update` in the action context to leave DOIs
+alone for that call only.
+
 ## Commands
 
 ### `doi`

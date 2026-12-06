@@ -20,6 +20,7 @@ from ckanext.doi.lib.helpers import (
     get_doi_platform,
     get_citation_publisher,
     parse_json_authors,
+    doi_opt_out,
 )
 from ckanext.doi.lib.metadata import build_metadata_dict, build_xml_dict, compute_metadata_hash
 from ckanext.doi.model.crud import DOIQuery
@@ -65,6 +66,9 @@ class DOIPlugin(SingletonPlugin, toolkit.DefaultDatasetForm):
         if self._is_background_internal_update(context) or (context or {}).get('_skip_doi_create'):
             log.debug('Skipping in-hook DOI creation due to context flag')
             return pkg_dict
+        if doi_opt_out(pkg_dict):
+            log.debug('Dataset %s asks not to get a DOI', pkg_dict.get('id'))
+            return pkg_dict
         DOIQuery.read_package(pkg_dict['id'], create_if_none=True)
         return pkg_dict
 
@@ -76,6 +80,12 @@ class DOIPlugin(SingletonPlugin, toolkit.DefaultDatasetForm):
         Check status of the dataset to determine if we should publish DOI to datacite
         network.
         """
+        if doi_opt_out(pkg_dict):
+            # No DOI for this dataset: give back a number that was only
+            # reserved here and never registered. A published DOI stays.
+            self._release_unpublished_doi(pkg_dict.get('id'))
+            return pkg_dict
+
         if self._is_background_internal_update(context):
             log.debug('Skipping DOI update for internal background metadata update')
             return pkg_dict
@@ -94,6 +104,9 @@ class DOIPlugin(SingletonPlugin, toolkit.DefaultDatasetForm):
             pkg_show_dict = toolkit.get_action('package_show')(
                 context, {'id': package_id}
             )
+            if doi_opt_out(pkg_show_dict):
+                self._release_unpublished_doi(package_id)
+                return pkg_dict
 
             # Load or create the local DOI (package may not have a DOI if extension was loaded
             # after package creation)
@@ -132,6 +145,19 @@ class DOIPlugin(SingletonPlugin, toolkit.DefaultDatasetForm):
 
         return pkg_dict
 
+    def _release_unpublished_doi(self, package_id):
+        """
+        Delete the local DOI record of a dataset that opted out of DOIs, if that
+        DOI was never published (only reserved here). Published DOIs are kept.
+        """
+        if not package_id:
+            return
+        record = DOIQuery.read_package(package_id)
+        if record is not None and record.published is None:
+            DOIQuery.delete_doi(record.identifier)
+            log.info('Released unpublished DOI %s of dataset %s, which opted out of DOIs',
+                     record.identifier, package_id)
+
     def _is_background_internal_update(self, context):
         context = context or {}
         return bool(
@@ -167,6 +193,9 @@ class DOIPlugin(SingletonPlugin, toolkit.DefaultDatasetForm):
         Add the DOI details to the pkg_dict so it can be displayed.
         """
         doi = DOIQuery.read_package(pkg_dict['id'])
+        if doi and not doi.published and doi_opt_out(pkg_dict):
+            # Opted out: an unpublished reservation is not shown as the dataset's DOI.
+            doi = None
         if doi:
             pkg_dict['doi'] = doi.identifier
             pkg_dict['doi_status'] = True if doi.published else False
@@ -204,6 +233,7 @@ class DOIPlugin(SingletonPlugin, toolkit.DefaultDatasetForm):
             'get_doi_platform': get_doi_platform,
             'parse_json_authors': parse_json_authors,
             'doi_get_citation_publisher': get_citation_publisher,
+            'doi_opt_out': doi_opt_out,
         }
 
     # IBlueprint

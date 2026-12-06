@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -83,3 +84,94 @@ class TestDOIPlugin:
         assert package["domain"] == "dois.are.great.org"
         assert package["doi_date_published"] is None
         assert package["doi_publisher"] == "argh!"
+
+    def test_opt_out_dataset_gets_no_doi(self):
+        # a dataset that opts out is created without reserving a DOI and
+        # without contacting the DOI service
+        with patch("ckanext.doi.lib.api.DataCiteMDSClient") as mock_client_class:
+            mock_client = MagicMock(
+                metadata_get=MagicMock(side_effect=DataCiteNotFoundError())
+            )
+            mock_client_class.return_value = mock_client
+
+            dataset = factories.Dataset(
+                author="Author, Test",
+                extras=[{"key": "doi_opt_out", "value": "true"}],
+            )
+            call_action("package_patch", id=dataset["id"], title="different")
+
+            assert not mock_client.metadata_post.called
+            assert not mock_client.doi_post.called
+
+        assert DOIQuery.read_package(dataset["id"]) is None
+        package = call_action("package_show", id=dataset["id"])
+        assert "doi" not in package
+
+    def test_opt_out_releases_an_unpublished_doi(self):
+        with patch("ckan.plugins.toolkit.h.flash_success"):
+            with patch("ckanext.doi.lib.api.DataCiteMDSClient") as mock_client_class:
+                mock_client = MagicMock(
+                    metadata_get=MagicMock(side_effect=DataCiteNotFoundError())
+                )
+                mock_client_class.return_value = mock_client
+                dataset = factories.Dataset(author="Author, Test")
+
+        doi = DOIQuery.read_package(dataset["id"])
+        assert doi is not None
+        DOIQuery.update_doi(doi.identifier, published=None)
+
+        with patch("ckanext.doi.lib.api.DataCiteMDSClient") as mock_client_class:
+            mock_client = MagicMock()
+            mock_client_class.return_value = mock_client
+            call_action(
+                "package_patch",
+                id=dataset["id"],
+                extras=[{"key": "doi_opt_out", "value": "true"}],
+            )
+            assert not mock_client.metadata_post.called
+
+        assert DOIQuery.read_package(dataset["id"]) is None
+        assert "doi" not in call_action("package_show", id=dataset["id"])
+
+    def test_opt_out_keeps_a_published_doi(self):
+        with patch("ckan.plugins.toolkit.h.flash_success"):
+            with patch("ckanext.doi.lib.api.DataCiteMDSClient") as mock_client_class:
+                mock_client = MagicMock(
+                    metadata_get=MagicMock(side_effect=DataCiteNotFoundError())
+                )
+                mock_client_class.return_value = mock_client
+                dataset = factories.Dataset(author="Author, Test")
+
+        doi = DOIQuery.read_package(dataset["id"])
+        DOIQuery.update_doi(doi.identifier, published=datetime(2026, 1, 1))
+
+        call_action(
+            "package_patch",
+            id=dataset["id"],
+            extras=[{"key": "doi_opt_out", "value": "true"}],
+        )
+
+        assert DOIQuery.read_package(dataset["id"]).identifier == doi.identifier
+        package = call_action("package_show", id=dataset["id"])
+        assert package["doi"] == doi.identifier
+        assert package["doi_status"] is True
+
+
+@pytest.mark.parametrize(
+    "pkg_dict, expected",
+    [
+        ({}, False),
+        (None, False),
+        ({"doi_opt_out": True}, True),
+        ({"doi_opt_out": "true"}, True),
+        ({"doi_opt_out": "True"}, True),
+        ({"doi_opt_out": "false"}, False),
+        ({"doi_opt_out": ""}, False),
+        ({"extras": [{"key": "doi_opt_out", "value": "true"}]}, True),
+        ({"extras": [{"key": "other", "value": "true"}]}, False),
+    ],
+)
+def test_doi_opt_out(pkg_dict, expected):
+    from ckanext.doi.lib.helpers import doi_opt_out
+
+    assert doi_opt_out(pkg_dict) is expected

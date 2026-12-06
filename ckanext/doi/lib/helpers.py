@@ -79,6 +79,31 @@ def get_doi_platform():
     return toolkit.config.get('ckanext.doi.platform', 'datacite')
 
 
+DOI_OPT_OUT_FIELD = 'doi_opt_out'
+
+
+def doi_opt_out(pkg_dict):
+    """
+    Whether the dataset asks not to be given a DOI by this site, for example
+    because it describes someone else's software or data, or already has its
+    own DOI. The value comes from the ``doi_opt_out`` dataset field, either at
+    the top level or still in ``extras``.
+
+    :param pkg_dict: a dataset dict
+    :return: bool
+    """
+    pkg_dict = pkg_dict or {}
+    value = pkg_dict.get(DOI_OPT_OUT_FIELD)
+    if value is None:
+        for extra in pkg_dict.get('extras') or []:
+            if isinstance(extra, dict) and extra.get('key') == DOI_OPT_OUT_FIELD:
+                value = extra.get('value')
+                break
+    if isinstance(value, bool):
+        return value
+    return str(value or '').strip().lower() in ('true', '1', 'yes', 'on')
+
+
 def get_citation_publisher(pkg_dict, default=''):
     """Keep external DOI citations independent of the portal's DOI publisher."""
     external_doi = any(
